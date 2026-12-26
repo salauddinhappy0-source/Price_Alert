@@ -71,4 +71,7 @@ async def alert(u,c):
     try: target = float(c.args[1]); assert target > 0
     except Exception: return await u.message.reply_text("Price number hote hobe.", reply_markup=KB)
     p = price(sym)
-    if
+    if p is None: return await u.message.reply_text(f"{sym} coin khuje pelam na.", reply_markup=KB)
+    d = "up"
+    if target < p: d = "down"
+    st(u.effective_chat.id)
