@@ -52,6 +52,14 @@ STATE = load()
 def save(): json.dump(STATE, open(STATE_FILE,"w"), indent=2)
 def st(chat): return STATE.setdefault(str(chat), {"steps":{},"levels":[]})
 
+async def is_admin(u,c):
+    if u.effective_chat.type == "private": return True
+    try:
+        m = await c.bot.get_chat_member(u.effective_chat.id, u.effective_user.id)
+        return m.status in ("administrator", "creator")
+    except Exception:
+        return False
+
 async def start(u,c):
     await u.message.reply_text("Price Alert Bot\nNicher button theke option select koro.", reply_markup=KB)
 
@@ -92,6 +100,8 @@ async def alerts_cmd(u,c):
     await u.message.reply_text("\n".join(lines) if lines else "Kono alert set nai.", reply_markup=KB)
 
 async def stop(u,c):
+    if not await is_admin(u,c):
+        return await u.message.reply_text("Group-e shudhu admin alert stop korte parbe.", reply_markup=KB)
     if len(c.args) != 1: return await u.message.reply_text("Use: /stop ETH", reply_markup=KB)
     sym = c.args[0].upper(); s = st(u.effective_chat.id)
     removed = s["steps"].pop(sym,None) is not None
@@ -100,11 +110,15 @@ async def stop(u,c):
     await u.message.reply_text(f"{sym}-er alert bondho holo." if removed or len(s["levels"]) != before else f"{sym}-er kono alert chilo na.", reply_markup=KB)
 
 async def stopall(u,c):
+    if not await is_admin(u,c):
+        return await u.message.reply_text("Group-e shudhu admin alert stop korte parbe.", reply_markup=KB)
     STATE[str(u.effective_chat.id)] = {"steps":{},"levels":[]}; save()
     await u.message.reply_text("Sob alert bondho holo.", reply_markup=KB)
 
 async def buttons(u,c):
     text = (u.message.text or "").strip()
+    if "মহেশপুরের মেয়েদের রেট" in text or "মহেশপুরের মেয়েদের রেট" in text:
+        return await u.message.reply_text("সাদিক রে 🖕", reply_markup=KB)
     pending = c.user_data.pop("pending", None)
     if text == "📈 Step Alert":
         c.user_data["pending"] = "watch_coin"
