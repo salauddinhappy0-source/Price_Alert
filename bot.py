@@ -74,4 +74,108 @@ async def alert(u,c):
     if p is None: return await u.message.reply_text(f"{sym} coin khuje pelam na.", reply_markup=KB)
     d = "up"
     if target < p: d = "down"
-    st(u.effective_chat.id)
+    st(u.effective_chat.id)["levels"].append({"symbol":sym,"price":target,"direction":d}); save()
+    word = "uthle"
+    if d == "down": word = "namle"
+    await u.message.reply_text(f"Set holo: {sym} ekhon {fmt(p)}. {fmt(target)} {word} alert dibo.", reply_markup=KB)
+
+async def price_cmd(u,c):
+    if len(c.args) != 1: return await u.message.reply_text("Use: /price ETH", reply_markup=KB)
+    sym = c.args[0].upper(); p = price(sym)
+    await u.message.reply_text(f"{sym}: {fmt(p)} USD" if p is not None else f"{sym} coin khuje pelam na.", reply_markup=KB)
+
+async def alerts_cmd(u,c):
+    s = st(u.effective_chat.id); lines = []
+    for sym,cfg in sorted(s["steps"].items()):
+        lines.append(f"Step: {sym} proti {fmt(cfg['step'])} (base {fmt(cfg['base']) if cfg.get('base') else '?'})")
+    for lv in s["levels"]: lines.append(f"Level: {lv['symbol']} {fmt(lv['price'])}")
+    await u.message.reply_text("\n".join(lines) if lines else "Kono alert set nai.", reply_markup=KB)
+
+async def stop(u,c):
+    if len(c.args) != 1: return await u.message.reply_text("Use: /stop ETH", reply_markup=KB)
+    sym = c.args[0].upper(); s = st(u.effective_chat.id)
+    removed = s["steps"].pop(sym,None) is not None
+    before = len(s["levels"]); s["levels"] = [x for x in s["levels"] if x["symbol"] != sym]
+    save()
+    await u.message.reply_text(f"{sym}-er alert bondho holo." if removed or len(s["levels"]) != before else f"{sym}-er kono alert chilo na.", reply_markup=KB)
+
+async def stopall(u,c):
+    STATE[str(u.effective_chat.id)] = {"steps":{},"levels":[]}; save()
+    await u.message.reply_text("Sob alert bondho holo.", reply_markup=KB)
+
+async def buttons(u,c):
+    text = (u.message.text or "").strip()
+    pending = c.user_data.pop("pending", None)
+    if text == "📈 Step Alert":
+        c.user_data["pending"] = "watch_coin"
+        return await u.message.reply_text("Kon coin? Jemon: BTC ba Bitcoin", reply_markup=KB)
+    if text == "🔔 Level Alert":
+        c.user_data["pending"] = "alert_coin"
+        return await u.message.reply_text("Kon coin? Jemon: ETH ba Ethereum", reply_markup=KB)
+    if text == "💲 Price":
+        c.user_data["pending"] = "price"
+        return await u.message.reply_text("Coin likho. Jemon: ETH", reply_markup=KB)
+    if text == "📋 My Alerts": return await alerts_cmd(u,c)
+    if text == "🛑 Stop Coin":
+        c.user_data["pending"] = "stop"
+        return await u.message.reply_text("Kon coin bondho korba? Jemon: ETH", reply_markup=KB)
+    if text == "❌ Stop All": return await stopall(u,c)
+    if pending in ("watch_coin","alert_coin"):
+        c.user_data["coin"] = text
+        c.user_data["pending"] = "watch_step" if pending == "watch_coin" else "alert_price"
+        msg = "Koto barle/komle alert dibo? Jemon: 500" if pending == "watch_coin" else "Koto price-e gele alert dibo? Jemon: 1605"
+        return await u.message.reply_text(msg, reply_markup=KB)
+    if pending in ("watch_step","alert_price"):
+        c.args = [c.user_data.pop("coin",""), text]
+        return await (watch if pending == "watch_step" else alert)(u,c)
+    if pending in ("price","stop"):
+        c.args = text.split()
+        return await (price_cmd if pending == "price" else stop)(u,c)
+    await u.message.reply_text("Nicher button theke option select koro.", reply_markup=KB)
+
+async def poll(c):
+    symbols = set()
+    for s in STATE.values():
+        symbols.update(s.get("steps",{}).keys())
+        symbols.update(x["symbol"] for x in s.get("levels",[]))
+    if not symbols: return
+    now = prices(symbols)
+    if not now: return
+    changed = False
+    for chat,s in list(STATE.items()):
+        for sym,cfg in list(s.get("steps",{}).items()):
+            p = now.get(sym)
+            if p is None: continue
+            if cfg.get("base") is None:
+                cfg["base"] = p; changed = True; continue
+            diff = p - cfg["base"]
+            if abs(diff) >= cfg["step"]:
+                steps = int(abs(diff) // cfg["step"])
+                old = cfg["base"]
+                cfg["base"] = old + steps*cfg["step"] if diff > 0 else old - steps*cfg["step"]
+                changed = True
+                await c.bot.send_message(int(chat), f"{'⬆️' if diff>0 else '⬇️'} {sym} {'bereche' if diff>0 else 'komeche'}! Ekhon {fmt(p)} USD (age chilo {fmt(old)}, step {fmt(cfg['step'])})")
+        keep = []
+        for lv in s.get("levels",[]):
+            p = now.get(lv["symbol"])
+            if p is None: keep.append(lv); continue
+            if lv.get("direction") is None:
+                lv["direction"] = "up" if lv["price"] >= p else "down"; changed = True
+            hit = p >= lv["price"] if lv["direction"] == "up" else p <= lv["price"]
+            if hit:
+                changed = True
+                await c.bot.send_message(int(chat), f"🔔 {lv['symbol']} {fmt(lv['price'])} cross koreche! Ekhon {fmt(p)} USD")
+            else: keep.append(lv)
+        s["levels"] = keep
+    if changed: save()
+
+def main():
+    app = Application.builder().token(TOKEN).build()
+    for name,fn in [("start",start),("watch",watch),("alert",alert),("price",price_cmd),("alerts",alerts_cmd),("stop",stop),("stopall",stopall)]:
+        app.add_handler(CommandHandler(name,fn))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, buttons))
+    app.job_queue.run_repeating(poll, interval=60, first=5)
+    app.run_polling()
+
+if __name__ == "__main__":
+    main()
