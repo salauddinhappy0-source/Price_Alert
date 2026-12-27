@@ -1,9 +1,10 @@
-import json, os, urllib.parse, urllib.request
+import asyncio, base64, io, json, os, urllib.parse, urllib.request
 from telegram import ReplyKeyboardMarkup, Update
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
 
 TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 OWNER = os.environ.get("OWNER_CHAT_ID", "")
+GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
 STATE_FILE = "alerts.json"
 KNOWN = {"BTC":"bitcoin","ETH":"ethereum","BNB":"binancecoin","SOL":"solana","XRP":"ripple","DOGE":"dogecoin","ADA":"cardano","TRX":"tron","LINK":"chainlink","DOT":"polkadot","LTC":"litecoin","AVAX":"avalanche-2","SHIB":"shiba-inu","PEPE":"pepe","TON":"the-open-network","NEAR":"near","UNI":"uniswap","ATOM":"cosmos","XLM":"stellar","ETC":"ethereum-classic","FIL":"filecoin","APT":"aptos","ARB":"arbitrum","OP":"optimism","INJ":"injective-protocol","SUI":"sui"}
 CACHE = dict(KNOWN)
@@ -52,6 +53,40 @@ STATE = load()
 def save(): json.dump(STATE, open(STATE_FILE,"w"), indent=2)
 def st(chat): return STATE.setdefault(str(chat), {"steps":{},"levels":[]})
 
+def ai_reply(text, image=None):
+    if not GEMINI_KEY: return None
+    parts = [{"text": "Tumi Ultimate AI, ekjon misti meye bondhu. User je bhashay likhbe sei bhashay chhoto kore sundor uttor dao. Gali dile raag na kore misti kore bolo.\nUser: " + text}]
+    if image:
+        parts.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(image).decode()}})
+    body = json.dumps({"contents": [{"parts": parts}]}).encode()
+    url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=" + GEMINI_KEY
+    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            data = json.loads(r.read())
+        return data["candidates"][0]["content"]["parts"][0]["text"].strip()
+    except Exception:
+        return None
+
+async def send_ai(u,c,text,image=None):
+    reply = await asyncio.to_thread(ai_reply, text, image)
+    if not reply:
+        return await u.message.reply_text("AI ekhon kaj korche na, pore try koro.", reply_markup=KB)
+    await u.message.reply_text(reply, reply_markup=KB)
+    try:
+        from gtts import gTTS
+        lang = "bn" if any("\u0980" <= ch <= "\u09ff" for ch in reply) else "en"
+        buf = io.BytesIO()
+        await asyncio.to_thread(lambda: gTTS(reply[:300], lang=lang).write_to_fp(buf))
+        buf.seek(0)
+        await u.message.reply_voice(buf)
+    except Exception:
+        pass
+
+async def photo(u,c):
+    f = await u.message.photo[-1].get_file()
+    img = bytes(await f.download_as_bytearray())
+    await send_ai(u,c,u.message.caption or "Ei chhobi te ki ache bolo",img)
 async def is_admin(u,c):
     if u.effective_chat.type == "private": return True
     try:
@@ -114,7 +149,6 @@ async def stopall(u,c):
         return await u.message.reply_text("Group-e shudhu admin alert stop korte parbe.", reply_markup=KB)
     STATE[str(u.effective_chat.id)] = {"steps":{},"levels":[]}; save()
     await u.message.reply_text("Sob alert bondho holo.", reply_markup=KB)
-
 async def buttons(u,c):
     text = (u.message.text or "").strip()
     if "মহেশপুরের মেয়েদের রেট" in text or "মহেশপুরের মেয়েদের রেট" in text:
@@ -145,7 +179,13 @@ async def buttons(u,c):
     if pending in ("price","stop"):
         c.args = text.split()
         return await (price_cmd if pending == "price" else stop)(u,c)
-    await u.message.reply_text("Nicher button theke option select koro.", reply_markup=KB)
+    if u.effective_chat.type != "private":
+        me = await c.bot.get_me()
+        mentioned = ("@" + me.username) in text
+        replied = u.message.reply_to_message and u.message.reply_to_message.from_user and u.message.reply_to_message.from_user.id == me.id
+        if not (mentioned or replied): return
+        text = text.replace("@" + me.username, "").strip()
+    await send_ai(u,c,text)
 
 async def poll(c):
     symbols = set()
@@ -188,6 +228,7 @@ def main():
     for name,fn in [("start",start),("watch",watch),("alert",alert),("price",price_cmd),("alerts",alerts_cmd),("stop",stop),("stopall",stopall)]:
         app.add_handler(CommandHandler(name,fn))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, buttons))
+    app.add_handler(MessageHandler(filters.PHOTO, photo))
     app.job_queue.run_repeating(poll, interval=60, first=5)
     app.run_polling()
 
