@@ -59,8 +59,8 @@ def ai_reply(text, image=None):
     if image:
         parts.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(image).decode()}})
     body = json.dumps({"contents": [{"parts": parts}]}).encode()
-    url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=" + GEMINI_KEY
-    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+    url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json", "x-goog-api-key": GEMINI_KEY})
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
             data = json.loads(r.read())
